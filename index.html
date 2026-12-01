@@ -803,7 +803,7 @@ Apr 23, 2007	Apr 23, 2007" style="width:100%; margin-top:8px; background:#1a1b1e
 
 <footer>
   <span>Written by M.Sharif</span>
-  <span class="ver">v27.3 · SW/BH groundwater name parsing</span>
+  <span class="ver">v27.4 · ALS SRN recognition</span>
   <button type="button" id="clearProjectBtn" class="ghost" style="padding:4px 12px; font-size:11px;" title="Delete the CURRENT project from this browser (other saved projects are unaffected)">🗑️ Delete current project</button>
 </footer>
 
@@ -1023,7 +1023,10 @@ async function addCertificateFiles(picked){
         const buf = await f.arrayBuffer();
         const bucketed = await extractRows(buf);
         const allText = bucketed.flat().map(r=>r.text).join(' ');
-        if(isSitePlanSignature(allText)){
+        if(/\bSAMPLE\s+RECEIPT\s+NOTIFICATION\b/i.test(allText) && /\bWork\s+Order\b/i.test(allText)){
+          entry.kind = 'srn';
+          entry.pages = bucketed;
+        } else if(isSitePlanSignature(allText)){
           entry.kind = 'siteplan';
           entry.sequential = await extractSequential(buf);
         } else if(isAgatSignature(allText)){
@@ -1071,8 +1074,8 @@ function removeFile(id){
 function renderFileChips(){
   const wrap = document.getElementById('fileChips');
   wrap.innerHTML = state.files.map(f=>{
-    const icon = f.status==='loading' ? '⏳' : f.status==='error' ? '⚠️' : (f.kind==='siteplan' ? '🗺️' : f.kind==='agat' ? '🧪' : f.kind==='exceedance-summary' ? '📋' : (f.sheetNote ? '📊' : '📄'));
-    const title = f.status==='error' ? esc(f.error||'Could not read file') : esc(f.name + (f.kind==='siteplan' ? ' (site plan)' : f.kind==='agat' ? ' (AGAT report)' : f.kind==='exceedance-summary' ? ' (exceedance summary)' : (f.sheetNote ? ' — '+f.sheetNote : '')));
+    const icon = f.status==='loading' ? '⏳' : f.status==='error' ? '⚠️' : (f.kind==='siteplan' ? '🗺️' : f.kind==='agat' ? '🧪' : f.kind==='exceedance-summary' ? '📋' : f.kind==='srn' ? '📥' : (f.sheetNote ? '📊' : '📄'));
+    const title = f.status==='error' ? esc(f.error||'Could not read file') : esc(f.name + (f.kind==='siteplan' ? ' (site plan)' : f.kind==='agat' ? ' (AGAT report)' : f.kind==='exceedance-summary' ? ' (exceedance summary)' : f.kind==='srn' ? ' (ALS SRN — pending results)' : (f.sheetNote ? ' — '+f.sheetNote : '')));
     return `<span class="file-chip ${f.status}" title="${title}">
       <span class="chip-status">${icon}</span>${esc(f.name)}
       <button type="button" class="chip-remove" data-remove-file="${f.id}">×</button>
@@ -1698,6 +1701,7 @@ function processNow(){
     const agatFiles = readyFiles.filter(f=>f.kind==='agat');
     const sitePlanFiles = readyFiles.filter(f=>f.kind==='siteplan');
     const summaryFiles = readyFiles.filter(f=>f.kind==='exceedance-summary');
+    const srnFiles = readyFiles.filter(f=>f.kind==='srn');
 
     const wrap = document.getElementById('reportWrap');
     wrap.innerHTML = '';
@@ -1765,6 +1769,17 @@ function processNow(){
       renderSitePlanReports(merged, wrap, visibleCatSet());
       if(debugCombined) debugCombined += '\n\n';
       debugCombined += summaryFiles.map(f=>`── ${f.name} (DOCX exceedance summary) ──\nparsed directly from summary table`).join('\n\n');
+    }
+
+    if(srnFiles.length){
+      srnFiles.forEach(function(f){
+        const el = document.createElement('div');
+        el.className = 'report report--theme-blue';
+        el.innerHTML = '<div class="report-head"><div><h2>ALS Sample Receipt Notification</h2><p class="meta">'+esc(f.name)+'</p></div></div><div style="padding:12px 16px;"><b>Pending Results</b><br><span class="hint-note">This file contains sample receipt / requested analyses only. No analytical results or standards are present, so exceedances cannot be calculated until the final COA is uploaded.</span></div>';
+        wrap.appendChild(el);
+      });
+      if(debugCombined) debugCombined += '\n\n';
+      debugCombined += srnFiles.map(function(f){return '── '+f.name+' (ALS SRN) ──\nPending results — no analytical result table in this file.';}).join('\n\n');
     }
 
     if(!wrap.children.length){
