@@ -803,7 +803,7 @@ Apr 23, 2007	Apr 23, 2007" style="width:100%; margin-top:8px; background:#1a1b1e
 
 <footer>
   <span>Written by M.Sharif</span>
-  <span class="ver">v27.5 · Image COC OCR</span>
+  <span class="ver">v27.6 · Image COC metric depths</span>
   <button type="button" id="clearProjectBtn" class="ghost" style="padding:4px 12px; font-size:11px;" title="Delete the CURRENT project from this browser (other saved projects are unaffected)">🗑️ Delete current project</button>
 </footer>
 
@@ -2141,7 +2141,15 @@ function fisherCocLines(words){
 }
 function fisherCocSampleDesc(text){
   const m=String(text||'').match(/\b((?:MW|BH|TP|SW|VP|EMW)\s*\d+[A-Za-z]?)\s*\(\s*(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)\s*\)(?:\s*(Field\s+Duplicate))?/i);
-  return m?{well:normalizeBhLabel(m[1]),depthFt:m[2]+'-'+m[3]+' ft',duplicate:!!m[4]}:null;
+  if(!m) return null;
+  const topM=(parseFloat(m[2])*0.3048).toFixed(2);
+  const botM=(parseFloat(m[3])*0.3048).toFixed(2);
+  return {
+    well:normalizeBhLabel(m[1]),
+    depthFt:m[2]+'-'+m[3]+' ft',
+    depthM:topM+'-'+botM+'m',
+    duplicate:!!m[4]
+  };
 }
 async function parseFisherImageCoc(arrayBuffer,fileName){
   if(typeof Tesseract==='undefined') throw new Error('OCR library did not load.');
@@ -2172,7 +2180,7 @@ async function parseFisherImageCoc(arrayBuffer,fileName){
       if(best&&dist<70&&!analyses.includes(best)) analyses.push(best);
     });
     const dm=line.text.match(dateRe);
-    rows.push({sampleNo:String(rows.length+1),well:d.well,depthFt:d.depthFt,duplicate:d.duplicate,date:dm?dm[0]:'',analyses});
+    rows.push({sampleNo:String(rows.length+1),well:d.well,depthFt:d.depthFt,depthM:d.depthM,duplicate:d.duplicate,date:dm?dm[0]:'',analyses});
   });
   if(!rows.length) throw new Error('No sample rows were recognized from this Fisher COC image.');
   const job=(text.match(/LAB\s+JOB\s+NO\.?\s*[:#]?\s*(\d{2}-\d{3,5})/i)||[])[1]
@@ -2185,12 +2193,12 @@ function renderFisherImageCocFiles(files,wrap){
     const data=f.imageCoc; if(!data||!data.rows||!data.rows.length) return;
     const el=document.createElement('div'); el.className='report report--theme-green';
     let html='<div class="report-head"><div><h2>Fisher COC Requested Analyses'+(data.job?' — Job '+esc(data.job):'')+'</h2>'
-      +'<p class="meta">Image-only COC. Depths are feet. Requested analyses are shown as non-exceeding placeholders.</p></div></div>'
+      +'<p class="meta">Image-only COC. Depths are converted from feet to metres. Requested analyses are shown as non-exceeding placeholders.</p></div></div>'
       +'<table class="tally"><thead><tr><th>Sample ID,<br>(Sample Depth)</th><th>Method Group or<br>Parameter Analyzed</th><th>Result of<br>Analysis</th><th>Table 3 SCS</th></tr></thead><tbody>';
     data.rows.forEach(r=>{
       const sid=(data.job?data.job+'-'+r.sampleNo:r.well)+(r.duplicate?' (Field Duplicate)':'');
       const ana=(r.analyses||[]).join(', ')||'Requested analyses not confidently read';
-      html+='<tr><td class="sid">'+esc(sid)+'<span class="depth">'+esc(r.well+' ('+r.depthFt+')')+'</span></td><td>'+esc(ana)+'</td><td></td><td class="italic">&lt;Table 3 SCS</td></tr>';
+      html+='<tr><td class="sid">'+esc(sid)+'<span class="depth">'+esc(r.well+' ('+(r.depthM||r.depthFt)+')')+'</span></td><td>'+esc(ana)+'</td><td></td><td class="italic">&lt;Table 3 SCS</td></tr>';
     });
     html+='</tbody></table>'; el.innerHTML=html; wrap.appendChild(el); rendered++;
   });
