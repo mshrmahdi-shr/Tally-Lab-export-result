@@ -803,7 +803,7 @@ Apr 23, 2007	Apr 23, 2007" style="width:100%; margin-top:8px; background:#1a1b1e
 
 <footer>
   <span>Written by M.Sharif</span>
-  <span class="ver">v27.4 · ALS SRN recognition</span>
+  <span class="ver">v27.5 · Image COC OCR</span>
   <button type="button" id="clearProjectBtn" class="ghost" style="padding:4px 12px; font-size:11px;" title="Delete the CURRENT project from this browser (other saved projects are unaffected)">🗑️ Delete current project</button>
 </footer>
 
@@ -1023,7 +1023,12 @@ async function addCertificateFiles(picked){
         const buf = await f.arrayBuffer();
         const bucketed = await extractRows(buf);
         const allText = bucketed.flat().map(r=>r.text).join(' ');
-        if(/\bSAMPLE\s+RECEIPT\s+NOTIFICATION\b/i.test(allText) && /\bWork\s+Order\b/i.test(allText)){
+        if(allText.replace(/\s+/g,' ').trim().length < 40){
+          entry.kind = 'fisher-image-coc';
+          entry.imageCoc = await parseFisherImageCoc(buf, f.name);
+          entry.labels = ['Table 3'];
+          entry.cats = [...new Set((entry.imageCoc.rows||[]).flatMap(r=>r.analyses||[]))];
+        } else if(/\bSAMPLE\s+RECEIPT\s+NOTIFICATION\b/i.test(allText) && /\bWork\s+Order\b/i.test(allText)){
           entry.kind = 'srn';
           entry.pages = bucketed;
         } else if(isSitePlanSignature(allText)){
@@ -1074,8 +1079,8 @@ function removeFile(id){
 function renderFileChips(){
   const wrap = document.getElementById('fileChips');
   wrap.innerHTML = state.files.map(f=>{
-    const icon = f.status==='loading' ? '⏳' : f.status==='error' ? '⚠️' : (f.kind==='siteplan' ? '🗺️' : f.kind==='agat' ? '🧪' : f.kind==='exceedance-summary' ? '📋' : f.kind==='srn' ? '📥' : (f.sheetNote ? '📊' : '📄'));
-    const title = f.status==='error' ? esc(f.error||'Could not read file') : esc(f.name + (f.kind==='siteplan' ? ' (site plan)' : f.kind==='agat' ? ' (AGAT report)' : f.kind==='exceedance-summary' ? ' (exceedance summary)' : f.kind==='srn' ? ' (ALS SRN — pending results)' : (f.sheetNote ? ' — '+f.sheetNote : '')));
+    const icon = f.status==='loading' ? '⏳' : f.status==='error' ? '⚠️' : (f.kind==='siteplan' ? '🗺️' : f.kind==='agat' ? '🧪' : f.kind==='exceedance-summary' ? '📋' : f.kind==='fisher-image-coc' ? '📝' : f.kind==='srn' ? '📥' : (f.sheetNote ? '📊' : '📄'));
+    const title = f.status==='error' ? esc(f.error||'Could not read file') : esc(f.name + (f.kind==='siteplan' ? ' (site plan)' : f.kind==='agat' ? ' (AGAT report)' : f.kind==='exceedance-summary' ? ' (exceedance summary)' : f.kind==='fisher-image-coc' ? ' (Fisher image COC)' : f.kind==='srn' ? ' (ALS SRN — pending results)' : (f.sheetNote ? ' — '+f.sheetNote : '')));
     return `<span class="file-chip ${f.status}" title="${title}">
       <span class="chip-status">${icon}</span>${esc(f.name)}
       <button type="button" class="chip-remove" data-remove-file="${f.id}">×</button>
@@ -1702,6 +1707,7 @@ function processNow(){
     const sitePlanFiles = readyFiles.filter(f=>f.kind==='siteplan');
     const summaryFiles = readyFiles.filter(f=>f.kind==='exceedance-summary');
     const srnFiles = readyFiles.filter(f=>f.kind==='srn');
+    const imageCocFiles = readyFiles.filter(f=>f.kind==='fisher-image-coc');
 
     const wrap = document.getElementById('reportWrap');
     wrap.innerHTML = '';
@@ -1769,6 +1775,12 @@ function processNow(){
       renderSitePlanReports(merged, wrap, visibleCatSet());
       if(debugCombined) debugCombined += '\n\n';
       debugCombined += summaryFiles.map(f=>`── ${f.name} (DOCX exceedance summary) ──\nparsed directly from summary table`).join('\n\n');
+    }
+
+    if(imageCocFiles.length){
+      renderFisherImageCocFiles(imageCocFiles, wrap);
+      if(debugCombined) debugCombined += '\n\n';
+      debugCombined += imageCocFiles.map(function(f){return '── '+f.name+' (Fisher image COC) ──\nOCR requested analyses; displayed as <Table 3 SCS.';}).join('\n\n');
     }
 
     if(srnFiles.length){
