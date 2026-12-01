@@ -2089,6 +2089,102 @@ async function extractRows(arrayBuffer){
   return pages;
 }
 
+
+/* ---------- Fisher image-only COC OCR ---------- */
+function fisherCocHeaderName(raw){
+  const t=String(raw||'').replace(/\s+/g,' ').trim().toUpperCase();
+  if(/^METALS?$/.test(t)) return 'Metals';
+  if(/^PHCS?$/.test(t)) return 'PHCs (F1-F4)';
+  if(/^VOCS?$/.test(t)) return 'VOCs';
+  if(/^PAHS?$/.test(t)) return 'PAH';
+  if(/^CR[-\s]?VI$/.test(t)||/^CRVI$/.test(t)) return 'Cr-VI';
+  if(/^EC$/.test(t)) return 'EC';
+  if(/^SAR$/.test(t)) return 'SAR';
+  if(/^PH$/.test(t)) return 'pH';
+  return null;
+}
+function fisherCocParseTsv(tsv){
+  const ls=String(tsv||'').split(/\r?\n/); if(ls.length<2) return [];
+  const h=ls[0].split('\t'), ix={}; h.forEach((x,i)=>ix[x]=i);
+  const out=[];
+  for(let i=1;i<ls.length;i++){
+    const c=ls[i].split('\t'); if(c.length<h.length) continue;
+    const text=(c[ix.text]||'').trim(); if(!text) continue;
+    const conf=parseFloat(c[ix.conf]||'-1'); if(conf>=0&&conf<20) continue;
+    const left=parseFloat(c[ix.left]||'0'), top=parseFloat(c[ix.top]||'0');
+    const width=parseFloat(c[ix.width]||'0'), height=parseFloat(c[ix.height]||'0');
+    out.push({text,left,top,width,height,cx:left+width/2,cy:top+height/2,
+      block:parseInt(c[ix.block_num]||'0',10),par:parseInt(c[ix.par_num]||'0',10),line:parseInt(c[ix.line_num]||'0',10)});
+  }
+  return out;
+}
+function fisherCocLines(words){
+  const m=new Map();
+  words.forEach(w=>{const k=[w.block,w.par,w.line].join(':'); if(!m.has(k))m.set(k,[]); m.get(k).push(w);});
+  return [...m.values()].map(ws=>{
+    ws.sort((a,b)=>a.left-b.left);
+    return {words:ws,text:ws.map(w=>w.text).join(' ').replace(/\s+/g,' ').trim(),
+      cy:ws.reduce((a,w)=>a+w.cy,0)/ws.length};
+  }).sort((a,b)=>a.cy-b.cy);
+}
+function fisherCocSampleDesc(text){
+  const m=String(text||'').match(/\b((?:MW|BH|TP|SW|VP|EMW)\s*\d+[A-Za-z]?)\s*\(\s*(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)\s*\)(?:\s*(Field\s+Duplicate))?/i);
+  return m?{well:normalizeBhLabel(m[1]),depthFt:m[2]+'-'+m[3]+' ft',duplicate:!!m[4]}:null;
+}
+async function parseFisherImageCoc(arrayBuffer,fileName){
+  if(typeof Tesseract==='undefined') throw new Error('OCR library did not load.');
+  const pdf=await pdfjsLib.getDocument({data:arrayBuffer}).promise;
+  const page=await pdf.getPage(1), viewport=page.getViewport({scale:2.3});
+  const canvas=document.createElement('canvas'); canvas.width=Math.ceil(viewport.width); canvas.height=Math.ceil(viewport.height);
+  await page.render({canvasContext:canvas.getContext('2d',{willReadFrequently:true}),viewport}).promise;
+  setStatus('OCR image COC…');
+  const result=await Tesseract.recognize(canvas,'eng',{logger:m=>{
+    if(m&&m.status==='recognizing text'&&typeof m.progress==='number') setStatus('OCR image COC — '+Math.round(m.progress*100)+'%');
+  }});
+  const text=(result&&result.data&&result.data.text)||'';
+  if(!/CHAIN\s+OF\s+CUSTODY|STANDARD\s+LABORATORY\s+REQUEST/i.test(text)) throw new Error('Image-only PDF does not look like a Fisher COC.');
+  const words=fisherCocParseTsv((result&&result.data&&result.data.tsv)||'');
+  const lines=fisherCocLines(words);
+  const hdr={};
+  words.forEach(w=>{const n=fisherCocHeaderName(w.text); if(n && w.cy>canvas.height*.35 && w.cy<canvas.height*.65 && !hdr[n]) hdr[n]=w.cx;});
+  const dateRe=/\b\d{1,2}[-\/][A-Za-z]{3}[-\/]\d{2,4}\b/;
+  const rows=[];
+  lines.forEach(line=>{
+    if(!dateRe.test(line.text)) return;
+    const d=fisherCocSampleDesc(line.text); if(!d) return;
+    const marks=words.filter(w=>Math.abs(w.cy-line.cy)<18 && /^(YES|Y|X|✓)$/i.test(w.text));
+    const analyses=[];
+    marks.forEach(mark=>{
+      let best=null,dist=1e9;
+      Object.entries(hdr).forEach(([n,x])=>{const dd=Math.abs(mark.cx-x); if(dd<dist){dist=dd;best=n;}});
+      if(best&&dist<70&&!analyses.includes(best)) analyses.push(best);
+    });
+    const dm=line.text.match(dateRe);
+    rows.push({sampleNo:String(rows.length+1),well:d.well,depthFt:d.depthFt,duplicate:d.duplicate,date:dm?dm[0]:'',analyses});
+  });
+  if(!rows.length) throw new Error('No sample rows were recognized from this Fisher COC image.');
+  const job=(text.match(/LAB\s+JOB\s+NO\.?\s*[:#]?\s*(\d{2}-\d{3,5})/i)||[])[1]
+    ||(String(fileName||'').match(/\b(\d{2}-\d{3,5})\b/)||[])[1]||'';
+  return {job,rows};
+}
+function renderFisherImageCocFiles(files,wrap){
+  let rendered=0;
+  files.forEach(f=>{
+    const data=f.imageCoc; if(!data||!data.rows||!data.rows.length) return;
+    const el=document.createElement('div'); el.className='report report--theme-green';
+    let html='<div class="report-head"><div><h2>Fisher COC Requested Analyses'+(data.job?' — Job '+esc(data.job):'')+'</h2>'
+      +'<p class="meta">Image-only COC. Depths are feet. Requested analyses are shown as non-exceeding placeholders.</p></div></div>'
+      +'<table class="tally"><thead><tr><th>Sample ID,<br>(Sample Depth)</th><th>Method Group or<br>Parameter Analyzed</th><th>Result of<br>Analysis</th><th>Table 3 SCS</th></tr></thead><tbody>';
+    data.rows.forEach(r=>{
+      const sid=(data.job?data.job+'-'+r.sampleNo:r.well)+(r.duplicate?' (Field Duplicate)':'');
+      const ana=(r.analyses||[]).join(', ')||'Requested analyses not confidently read';
+      html+='<tr><td class="sid">'+esc(sid)+'<span class="depth">'+esc(r.well+' ('+r.depthFt+')')+'</span></td><td>'+esc(ana)+'</td><td></td><td class="italic">&lt;Table 3 SCS</td></tr>';
+    });
+    html+='</tbody></table>'; el.innerHTML=html; wrap.appendChild(el); rendered++;
+  });
+  return rendered;
+}
+
 /* =====================================================================================
    EXCEL / CSV CERTIFICATE CONVERTER
    Some labs deliver the Certificate of Analysis as a workbook instead of a PDF. The
