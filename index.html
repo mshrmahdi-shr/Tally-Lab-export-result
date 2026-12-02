@@ -817,7 +817,7 @@ Apr 23, 2007	Apr 23, 2007" style="width:100%; margin-top:8px; background:#1a1b1e
 
 <footer>
   <span>Written by M.Sharif</span>
-  <span class="ver">v28.0 · Fisher free-form sample locations</span>
+  <span class="ver">v28.1 · Reliable Fisher location rows</span>
   <button type="button" id="clearProjectBtn" class="ghost" style="padding:4px 12px; font-size:11px;" title="Delete the CURRENT project from this browser (other saved projects are unaffected)">🗑️ Delete current project</button>
 </footer>
 
@@ -973,8 +973,8 @@ function splitAlignedFreeform(row, count){
   if(!clean || !count) return null;
 
   // Common Fisher free-form names, e.g. "Stockpile G1 Stockpile G2 ..."
-  const matches=[...clean.matchAll(/(?:Stockpile|Area|Location|Sample\s*Point|Test\s*Pit|Borehole|Well)\s+[A-Za-z0-9#._-]+(?:\s+[A-Za-z0-9#._-]+)?/gi)]
-    .map(m=>m[0].trim());
+  const matches=[...clean.matchAll(/(?:Stockpile|Area|Location|Sample\s*Point|Test\s*Pit|Borehole|Well|Pond)\s*#?\s*[A-Za-z0-9._-]+(?:\s+[A-Za-z0-9#._-]+)?/gi)]
+    .map(m=>m[0].replace(/\s+/g,' ').trim());
   if(matches.length >= count) return matches.slice(0,count);
 
   // If there is only one sample in the header block, the whole row is its location.
@@ -3403,8 +3403,10 @@ function processCertificate(pages, dateMap){
         // as "Stockpile G1".  Prefer that immediate aligned row as the location row, unless it is
         // clearly a standards/header/depth/data row.
         const looksLikeHeaderOrData =
+          /^(?:Soil|Water|Ground\s*Water|Leachate)$/i.test(cleanRow) ||
           /^(Parameter|Concentration|QA\/QC Report|Analysis Requested|Sample Description)\b/i.test(cleanRow) ||
           /\b(?:Soil|Ground\s*Water)\s*Standards?\b/i.test(row) ||
+          /^Standards?\b/i.test(cleanRow) ||
           /^Table\s+\d+/i.test(cleanRow) ||
           SECTION_MAP.some(sec=>sec.re.test(cleanRow)) ||
           /^pH\s*\(/i.test(cleanRow);
