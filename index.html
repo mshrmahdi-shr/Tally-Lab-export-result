@@ -817,7 +817,7 @@ Apr 23, 2007	Apr 23, 2007" style="width:100%; margin-top:8px; background:#1a1b1e
 
 <footer>
   <span>Written by M.Sharif</span>
-  <span class="ver">v27.8 · Mixed matrix selectable</span>
+  <span class="ver">v27.9 · Cleaner web result rows</span>
   <button type="button" id="clearProjectBtn" class="ghost" style="padding:4px 12px; font-size:11px;" title="Delete the CURRENT project from this browser (other saved projects are unaffected)">🗑️ Delete current project</button>
 </footer>
 
@@ -3908,7 +3908,7 @@ function renderUnifiedBoreholeHistory(samples, ctx, wrap){
         detailItems.forEach(item=>{
           const detailLabel = item.matrix + ' • ' + item.label + ' • ' + (DISPLAY_NAME[item.cat]||item.cat);
           html += `<tr>
-            <td data-copyable data-copy="${esc(detailLabel + ' — ' + item.name)}"><b class="exc">${esc(detailLabel)}</b><br>${esc(item.name)}</td>
+            <td data-copyable data-copy="${esc(detailLabel + ' — ' + item.name)}">${esc(item.name)}</td>
             <td class="center exc" data-copyable data-copy="${esc(item.val)}">${esc(item.val)}</td>
             <td class="center" data-copyable data-copy="${esc(item.std)}">${esc(item.std)}</td>
           </tr>`;
