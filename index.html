@@ -283,6 +283,19 @@
   /* ---- rendered report (light card, matches the firm's tally-table style) ---- */
   .copy-btn.dxf-btn{background:var(--accent);color:#171717;border-color:var(--accent);font-weight:700;}
   .copy-btn.dxf-btn:disabled{opacity:.5;cursor:wait;}
+  .mixed-matrix-banner{
+    display:none; margin:12px 0 4px; padding:10px 12px; border:1px solid #5b9bd5;
+    border-radius:8px; background:#eaf4ff; color:#17365d; font-size:12px; font-weight:700;
+  }
+  .mixed-matrix-banner.on{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+  .mixed-matrix-badge{
+    display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;
+    background:#fff;border:1px solid #8fbbe5;font-size:11px;font-weight:700;
+  }
+  .file-chip .mix-tag{
+    margin-left:6px;padding:1px 6px;border-radius:999px;background:#eaf4ff;border:1px solid #8fbbe5;
+    color:#17365d;font-size:10px;font-weight:700;
+  }
   .dxf-pass{
     width:76px; min-width:76px; height:30px; padding:3px 7px;
     border:1px solid #aeb5bf; border-radius:6px; background:#fff; color:#1b1f24;
@@ -682,6 +695,7 @@ Apr 23, 2007	Apr 23, 2007" style="width:100%; margin-top:8px; background:#1a1b1e
         </div>
       </div>
     </div>
+    <div id="mixedMatrixBanner" class="mixed-matrix-banner" role="status" aria-live="polite"></div>
     <div class="row" style="margin-top:16px;">
       <div class="field">
         <label>Sample matrix parsing</label>
@@ -803,7 +817,7 @@ Apr 23, 2007	Apr 23, 2007" style="width:100%; margin-top:8px; background:#1a1b1e
 
 <footer>
   <span>Written by M.Sharif</span>
-  <span class="ver">v27.6 · Image COC metric depths</span>
+  <span class="ver">v27.7 · Mixed Soil/Water alert</span>
   <button type="button" id="clearProjectBtn" class="ghost" style="padding:4px 12px; font-size:11px;" title="Delete the CURRENT project from this browser (other saved projects are unaffected)">🗑️ Delete current project</button>
 </footer>
 
@@ -1041,6 +1055,21 @@ async function addCertificateFiles(picked){
           entry.kind = 'coa';
           entry.pages = bucketed;
         }
+
+        // File-level mixed-matrix detection for clear user feedback.
+        // Fisher reports often state this explicitly as "11 Soil and 4 Water Sample(s)".
+        const soilWaterCount = allText.match(/(\d+)\s+Soil\s+and\s+(\d+)\s+Water\s+Sample\(s\)/i);
+        const hasSoilMatrix = /\b(?:Metals|VOCs?|BTEX|PHCs?|PAHs?|Grain\s+Size)\s+in\s+Soil\b/i.test(allText)
+          || /\bSoil\s+Standards?\b/i.test(allText)
+          || /Matrix\s*:\s*Soil/i.test(allText);
+        const hasWaterMatrix = /\b(?:Metals|VOCs?|BTEX|PHCs?|PAHs?)\s+in\s+Water\b/i.test(allText)
+          || /\bGround\s*Water\s+Standards?\b/i.test(allText)
+          || /Matrix\s*:\s*(?:Ground\s*)?Water/i.test(allText);
+        if(soilWaterCount || (hasSoilMatrix && hasWaterMatrix)){
+          entry.mixedMatrix = true;
+          entry.soilCount = soilWaterCount ? parseInt(soilWaterCount[1],10) : null;
+          entry.waterCount = soilWaterCount ? parseInt(soilWaterCount[2],10) : null;
+        }
       }
       // detect which standards tables + analyte categories this file mentions, for the pills
       if((entry.kind === 'coa' || entry.kind === 'agat') && entry.pages){
@@ -1062,6 +1091,7 @@ async function addCertificateFiles(picked){
     renderFileChips();
     renderTableChecks();
     renderCatChecks();
+    refreshMixedMatrixBanner();
   }
   const anyReady = state.files.some(f=>f.status==='ready');
   document.getElementById('runBtn').disabled = !anyReady;
@@ -1069,9 +1099,36 @@ async function addCertificateFiles(picked){
   saveProjectState();
 }
 
+
+function refreshMixedMatrixBanner(){
+  const banner = document.getElementById('mixedMatrixBanner');
+  if(!banner) return;
+  const mixed = (state.files||[]).filter(f=>f.status==='ready' && f.mixedMatrix);
+  if(!mixed.length){
+    banner.classList.remove('on');
+    banner.innerHTML='';
+    return;
+  }
+
+  const soil = mixed.reduce((n,f)=>n+(Number.isFinite(f.soilCount)?f.soilCount:0),0);
+  const water = mixed.reduce((n,f)=>n+(Number.isFinite(f.waterCount)?f.waterCount:0),0);
+  const hasCounts = mixed.some(f=>Number.isFinite(f.soilCount) || Number.isFinite(f.waterCount));
+
+  banner.innerHTML =
+    '<span>⚠️ Mixed Matrix file detected</span>' +
+    (hasCounts ? '<span class="mixed-matrix-badge">🟫 Soil: '+soil+'</span><span class="mixed-matrix-badge">💧 Water: '+water+'</span>' : '') +
+    '<span style="font-weight:600;">Results are set to Both Soil + Groundwater.</span>';
+  banner.classList.add('on');
+
+  const parsing = document.getElementById('matrixSelect');
+  const results = document.getElementById('resultMatrixSelect');
+  if(parsing) parsing.value='auto';
+  if(results) results.value='ALL';
+}
 function removeFile(id){
   state.files = state.files.filter(f=>f.id !== id);
   renderFileChips();
+  refreshMixedMatrixBanner();
   document.getElementById('runBtn').disabled = !state.files.some(f=>f.status==='ready');
   saveProjectState();
 }
@@ -1081,8 +1138,9 @@ function renderFileChips(){
   wrap.innerHTML = state.files.map(f=>{
     const icon = f.status==='loading' ? '⏳' : f.status==='error' ? '⚠️' : (f.kind==='siteplan' ? '🗺️' : f.kind==='agat' ? '🧪' : f.kind==='exceedance-summary' ? '📋' : f.kind==='fisher-image-coc' ? '📝' : f.kind==='srn' ? '📥' : (f.sheetNote ? '📊' : '📄'));
     const title = f.status==='error' ? esc(f.error||'Could not read file') : esc(f.name + (f.kind==='siteplan' ? ' (site plan)' : f.kind==='agat' ? ' (AGAT report)' : f.kind==='exceedance-summary' ? ' (exceedance summary)' : f.kind==='fisher-image-coc' ? ' (Fisher image COC)' : f.kind==='srn' ? ' (ALS SRN — pending results)' : (f.sheetNote ? ' — '+f.sheetNote : '')));
+    const mixTag = f.mixedMatrix ? '<span class="mix-tag">SOIL + WATER</span>' : '';
     return `<span class="file-chip ${f.status}" title="${title}">
-      <span class="chip-status">${icon}</span>${esc(f.name)}
+      <span class="chip-status">${icon}</span>${esc(f.name)}${mixTag}
       <button type="button" class="chip-remove" data-remove-file="${f.id}">×</button>
     </span>`;
   }).join('');
@@ -1708,6 +1766,13 @@ function processNow(){
     const summaryFiles = readyFiles.filter(f=>f.kind==='exceedance-summary');
     const srnFiles = readyFiles.filter(f=>f.kind==='srn');
     const imageCocFiles = readyFiles.filter(f=>f.kind==='fisher-image-coc');
+    const hasMixedMatrixFile = readyFiles.some(f=>f.mixedMatrix);
+    if(hasMixedMatrixFile){
+      const parseSel = document.getElementById('matrixSelect');
+      const resultSel = document.getElementById('resultMatrixSelect');
+      if(parseSel) parseSel.value='auto';
+      if(resultSel) resultSel.value='ALL';
+    }
 
     const wrap = document.getElementById('reportWrap');
     wrap.innerHTML = '';
