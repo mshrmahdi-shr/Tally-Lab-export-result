@@ -817,7 +817,7 @@ Apr 23, 2007	Apr 23, 2007" style="width:100%; margin-top:8px; background:#1a1b1e
 
 <footer>
   <span>Written by M.Sharif</span>
-  <span class="ver">v27.7 · Mixed Soil/Water alert</span>
+  <span class="ver">v27.8 · Mixed matrix selectable</span>
   <button type="button" id="clearProjectBtn" class="ghost" style="padding:4px 12px; font-size:11px;" title="Delete the CURRENT project from this browser (other saved projects are unaffected)">🗑️ Delete current project</button>
 </footer>
 
@@ -1117,13 +1117,18 @@ function refreshMixedMatrixBanner(){
   banner.innerHTML =
     '<span>⚠️ Mixed Matrix file detected</span>' +
     (hasCounts ? '<span class="mixed-matrix-badge">🟫 Soil: '+soil+'</span><span class="mixed-matrix-badge">💧 Water: '+water+'</span>' : '') +
-    '<span style="font-weight:600;">Results are set to Both Soil + Groundwater.</span>';
+    '<span style="font-weight:600;">Default is Both; you can switch to Soil only or Groundwater only.</span>';
   banner.classList.add('on');
 
   const parsing = document.getElementById('matrixSelect');
-  const results = document.getElementById('resultMatrixSelect');
   if(parsing) parsing.value='auto';
-  if(results) results.value='ALL';
+
+  // Mixed files default to Both only when first detected.
+  // After that, the user is free to switch to Soil only or Groundwater only.
+  const results = document.getElementById('resultMatrixSelect');
+  if(results && !results.dataset.userChosen){
+    results.value='ALL';
+  }
 }
 function removeFile(id){
   state.files = state.files.filter(f=>f.id !== id);
@@ -1144,6 +1149,14 @@ function renderFileChips(){
       <button type="button" class="chip-remove" data-remove-file="${f.id}">×</button>
     </span>`;
   }).join('');
+}
+
+const resultMatrixSelectEl = document.getElementById('resultMatrixSelect');
+if(resultMatrixSelectEl){
+  resultMatrixSelectEl.addEventListener('change', ()=>{
+    resultMatrixSelectEl.dataset.userChosen = '1';
+    if(state.rerender) state.rerender();
+  });
 }
 
 document.getElementById('fileChips').addEventListener('click', (e)=>{
@@ -1766,13 +1779,6 @@ function processNow(){
     const summaryFiles = readyFiles.filter(f=>f.kind==='exceedance-summary');
     const srnFiles = readyFiles.filter(f=>f.kind==='srn');
     const imageCocFiles = readyFiles.filter(f=>f.kind==='fisher-image-coc');
-    const hasMixedMatrixFile = readyFiles.some(f=>f.mixedMatrix);
-    if(hasMixedMatrixFile){
-      const parseSel = document.getElementById('matrixSelect');
-      const resultSel = document.getElementById('resultMatrixSelect');
-      if(parseSel) parseSel.value='auto';
-      if(resultSel) resultSel.value='ALL';
-    }
 
     const wrap = document.getElementById('reportWrap');
     wrap.innerHTML = '';
