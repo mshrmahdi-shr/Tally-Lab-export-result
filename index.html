@@ -817,7 +817,7 @@ Apr 23, 2007	Apr 23, 2007" style="width:100%; margin-top:8px; background:#1a1b1e
 
 <footer>
   <span>Written by M.Sharif</span>
-  <span class="ver">v27.9 · Cleaner web result rows</span>
+  <span class="ver">v28.0 · Fisher free-form sample locations</span>
   <button type="button" id="clearProjectBtn" class="ghost" style="padding:4px 12px; font-size:11px;" title="Delete the CURRENT project from this browser (other saved projects are unaffected)">🗑️ Delete current project</button>
 </footer>
 
@@ -948,6 +948,41 @@ const ROW_PREFIX_PATTERNS = [
   /GS[-\s]?\d+/i,               // and their short form, e.g. "GS-1" / "GS 2" / "GS3"
   /SP\s?\d+/i,                  // sampling points / test pits, e.g. "SP1" / "SP 2"
 ];
+
+function splitAlignedByPositions(rowItems, ids, idPositions){
+  if(!rowItems || !rowItems.length || !ids || !ids.length) return null;
+  const xs = ids.map(id=>idPositions[id]).filter(x=>x!=null);
+  if(xs.length !== ids.length) return null;
+
+  const buckets = ids.map(()=>[]);
+  rowItems.forEach(it=>{
+    if(it.x==null || !it.str) return;
+    let best=0, dist=Infinity;
+    xs.forEach((x,i)=>{
+      const d=Math.abs(it.x-x);
+      if(d<dist){dist=d;best=i;}
+    });
+    // Fisher column labels can span multiple words; allow generous column width.
+    if(dist < 90) buckets[best].push(it.str);
+  });
+  return buckets.map(b=>b.join(' ').replace(/\s+/g,' ').trim());
+}
+
+function splitAlignedFreeform(row, count){
+  const clean=String(row||'').replace(/\s+/g,' ').trim();
+  if(!clean || !count) return null;
+
+  // Common Fisher free-form names, e.g. "Stockpile G1 Stockpile G2 ..."
+  const matches=[...clean.matchAll(/(?:Stockpile|Area|Location|Sample\s*Point|Test\s*Pit|Borehole|Well)\s+[A-Za-z0-9#._-]+(?:\s+[A-Za-z0-9#._-]+)?/gi)]
+    .map(m=>m[0].trim());
+  if(matches.length >= count) return matches.slice(0,count);
+
+  // If there is only one sample in the header block, the whole row is its location.
+  if(count===1) return [clean];
+
+  return null;
+}
+
 function matchRowPrefixPattern(row){
   for(const p of ROW_PREFIX_PATTERNS){
     if(new RegExp('^'+p.source, p.flags.replace('g','')).test(row)) return p;
@@ -3331,7 +3366,7 @@ function processCertificate(pages, dateMap){
           const it = rowItems.find(item => item.str === id);
           if(it) idPositions[id] = it.x;
         });
-        group = {ids: idRow, idPositions, bh: null, depth: null};
+        group = {ids: idRow, idPositions, bh: null, depth: null, expectLocationRow: true};
         idRow.forEach(id=>{
           if(!samples[id]) samples[id] = {bh:null, depth:null, isDup:false, categories:{}, exceed:{}, _matrix:pageMatrix};
           else if(matrixOverride === 'auto') samples[id]._matrix = pageMatrix;
@@ -3362,9 +3397,44 @@ function processCertificate(pages, dateMap){
 
       if(group && !group.bh && !/Sampling Date/i.test(row)){
         const cleanRow = cleanBhRow(row);
+
+        // Fisher COAs place the client sample/location names immediately below the lab Sample IDs.
+        // These names are not always BH/MW-style identifiers; they may be free-form labels such
+        // as "Stockpile G1".  Prefer that immediate aligned row as the location row, unless it is
+        // clearly a standards/header/depth/data row.
+        const looksLikeHeaderOrData =
+          /^(Parameter|Concentration|QA\/QC Report|Analysis Requested|Sample Description)\b/i.test(cleanRow) ||
+          /\b(?:Soil|Ground\s*Water)\s*Standards?\b/i.test(row) ||
+          /^Table\s+\d+/i.test(cleanRow) ||
+          SECTION_MAP.some(sec=>sec.re.test(cleanRow)) ||
+          /^pH\s*\(/i.test(cleanRow);
+
+        const rowTokens = cleanRow.split(/\s+/).filter(Boolean);
+        const depthLikeCount = rowTokens.filter(t=>DEPTH_RE.test(t.replace(/^\(+|\)+$/g,''))).length;
+        const mostlyDepthRow = depthLikeCount > 0 && depthLikeCount >= rowTokens.length * 0.5;
+
+        if(group.expectLocationRow && cleanRow && !looksLikeHeaderOrData && !mostlyDepthRow){
+          const aligned = splitAlignedByPositions
+            ? splitAlignedByPositions(rowItems, group.ids, group.idPositions)
+            : null;
+          const candidate = aligned && aligned.filter(Boolean).length
+            ? aligned
+            : splitAlignedFreeform(cleanRow, group.ids.length);
+
+          if(candidate && candidate.filter(Boolean).length){
+            group.bh = candidate.map((label,i)=>cleanBhPart(label, i===candidate.length-1));
+            group.expectLocationRow = false;
+            group.bh.forEach((label,i)=>{
+              if(DUP_TAG_RE.test(label)) samples[group.ids[i]].isDup = true;
+            });
+            return;
+          }
+        }
+
+        // Existing pattern-based fallback for BH/MW/TP/etc.
         if(matchRowPrefixPattern(cleanRow)){
           group.bh = splitAlignedBest(cleanRow, group.ids.length);
-          // (Dup) suffix inside the borehole label itself is also a duplicate marker.
+          group.expectLocationRow = false;
           if(group.bh){
             group.bh.forEach((label, i)=>{
               if(DUP_TAG_RE.test(label)) samples[group.ids[i]].isDup = true;
