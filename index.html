@@ -296,6 +296,20 @@
     margin-left:6px;padding:1px 6px;border-radius:999px;background:#eaf4ff;border:1px solid #8fbbe5;
     color:#17365d;font-size:10px;font-weight:700;
   }
+  .history-param-wrap{margin-top:12px;padding:10px;border:1px solid var(--panel-border);border-radius:8px;background:rgba(255,255,255,.02);}
+  .history-param-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:7px 0;}
+  .history-param-search{min-width:240px;flex:1;padding:7px 9px;border:1px solid var(--panel-border);border-radius:7px;background:#17181b;color:var(--text);}
+  .history-param-list{display:flex;gap:6px;flex-wrap:wrap;max-height:180px;overflow:auto;padding:4px 0;}
+  .history-param-item{display:inline-flex;align-items:center;gap:5px;padding:4px 7px;border:1px solid var(--panel-border);border-radius:6px;background:#1a1b1e;font-size:11px;cursor:pointer;}
+  .history-param-item.checked{border-color:#6aa4d8;background:#182a3b;}
+  .history-report{overflow-x:auto;}
+  .history-table{border-collapse:collapse;width:max-content;min-width:100%;font-size:11px;background:#fff;color:#111;}
+  .history-table th,.history-table td{border:1px solid #333;padding:5px 7px;text-align:center;white-space:nowrap;}
+  .history-table thead th{background:#bfeef4;font-weight:700;}
+  .history-table .history-param{text-align:left;font-weight:600;min-width:190px;}
+  .history-table .history-exceed{color:#d10b0b;font-weight:700;}
+  .history-table .history-nd{color:#333;}
+  .history-table .history-standard{background:#fafafa;font-weight:600;}
   .dxf-pass{
     width:76px; min-width:76px; height:30px; padding:3px 7px;
     border:1px solid #aeb5bf; border-radius:6px; background:#fff; color:#1b1f24;
@@ -657,6 +671,19 @@
           </div>
           <div class="table-checks" id="catChecks"></div>
         </div>
+        <div id="historyParamWrap" class="history-param-wrap" style="display:none;">
+          <div class="pill-group-head">
+            <label>History parameters to display</label>
+            <span class="pill-select-actions">
+              <button type="button" data-history-all>Select all</button><span class="sep">·</span><button type="button" data-history-none>Deselect all</button>
+            </span>
+          </div>
+          <div class="history-param-tools">
+            <input id="historyParamSearch" class="history-param-search" type="search" placeholder="Search parameter…">
+            <span class="hint-note">Select any parameters — compliant values are included too.</span>
+          </div>
+          <div id="historyParamList" class="history-param-list"></div>
+        </div>
       </div>
       <div class="field">
         <label>Sampling Date reference (optional TXT / Excel / scanned COC PDF, shared across all rounds)</label>
@@ -817,7 +844,7 @@ Apr 23, 2007	Apr 23, 2007" style="width:100%; margin-top:8px; background:#1a1b1e
 
 <footer>
   <span>Written by M.Sharif</span>
-  <span class="ver">v28.1 · Reliable Fisher location rows</span>
+  <span class="ver">v29.0 · Selectable parameter history</span>
   <button type="button" id="clearProjectBtn" class="ghost" style="padding:4px 12px; font-size:11px;" title="Delete the CURRENT project from this browser (other saved projects are unaffected)">🗑️ Delete current project</button>
 </footer>
 
@@ -1288,6 +1315,9 @@ document.getElementById('tableSelectWrap').addEventListener('click', (e)=>{
 const CAT_PILLS = ['Metals','VOCs','BTEX','PHC(F1-F4)','PAH','PCBs','ORP','Chlorophenols','OC Pesticides'];
 const ORP_KEYS = ['EC','SAR','pH'];
 state.selectedCats = {}; // pill -> boolean
+state.selectedHistoryParams = state.selectedHistoryParams || {}; // normalized parameter name -> boolean
+window._historyMerged = null;
+window._historyMatrix = 'ALL';
 
 function detectCatsInRows(rowsFlat){
   const found = new Set();
@@ -1352,6 +1382,27 @@ document.getElementById('catSelectWrap').addEventListener('click', (e)=>{
 // Always a real Set — an empty one (via "Deselect all") correctly shows nothing; the
 // default state has every detected category pre-checked, so out of the box this is
 // equivalent to "show everything".
+
+document.getElementById('historyParamSearch').addEventListener('input',()=>{
+  if(window._historyMerged) renderHistoryParamSelector(window._historyMerged,window._historyMatrix);
+});
+document.getElementById('historyParamList').addEventListener('change',(e)=>{
+  const cb=e.target.closest('input[data-history-param]');
+  if(!cb) return;
+  state.selectedHistoryParams[cb.dataset.historyParam]=cb.checked;
+  renderHistoryParamSelector(window._historyMerged,window._historyMatrix);
+  if(state.rerender) state.rerender();
+});
+document.getElementById('historyParamWrap').addEventListener('click',(e)=>{
+  const all=e.target.closest('[data-history-all]');
+  const none=e.target.closest('[data-history-none]');
+  if(!all&&!none) return;
+  const on=!!all;
+  collectHistoryParameters(window._historyMerged||{},window._historyMatrix).forEach(([k])=>state.selectedHistoryParams[k]=on);
+  renderHistoryParamSelector(window._historyMerged,window._historyMatrix);
+  if(state.rerender) state.rerender();
+});
+
 function visibleCatSet(){
   const cats = detectedCats();
   const on = cats.filter(c=>state.selectedCats[c] !== false);
@@ -1843,6 +1894,7 @@ function processNow(){
       // A mixed certificate is rendered as two independent tally datasets.  The user can
       // switch between Soil, Groundwater, or both without re-uploading the certificate.
       const wantedMatrix = (document.getElementById('resultMatrixSelect')||{}).value || 'ALL';
+      renderHistoryParamSelector(merged.samples, wantedMatrix);
       let renderedMatrices = 0;
       if(wantedMatrix === 'ALL'){
         const gwSubset = {};
@@ -1866,6 +1918,7 @@ function processNow(){
           renderedMatrices = renderReports({samples:subset, ctx:matrixCtx}, wrap);
         }
       }
+      renderSelectedParameterHistory(merged.samples, merged.ctx, wrap, wantedMatrix);
     }
 
     if(sitePlanFiles.length){
@@ -3612,6 +3665,16 @@ function mergeCertificates(perFile, bhDepthMap, bhDepthDateMap){
               });
             });
           });
+          Object.keys(s.results||{}).forEach(lbl=>{
+            if(!prev.results) prev.results = {};
+            if(!prev.results[lbl]) prev.results[lbl] = {};
+            Object.keys(s.results[lbl]||{}).forEach(cat=>{
+              if(!prev.results[lbl][cat]) prev.results[lbl][cat] = [];
+              (s.results[lbl][cat]||[]).forEach(e=>{
+                if(!prev.results[lbl][cat].some(x=>x.name===e.name && x.raw===e.raw && x.std===e.std)) prev.results[lbl][cat].push(e);
+              });
+            });
+          });
           (s._tableLabels||[]).forEach(l=>{ if(!prev._tableLabels.includes(l)) prev._tableLabels.push(l); });
           if(s.isDup) prev.isDup = true;
           return;
@@ -3770,6 +3833,24 @@ function parseParamRow(row, ids, category, samples, texturePref, debugLines, tab
     samples[id].categories[category] = true;
     const isND = /^</.test(valRaw);
     const val = parseFloat(valRaw.replace(/[<,]/g,''));
+
+    // Preserve EVERY reported parameter result, not only exceedances.
+    // History View uses this store so compliant / non-detect values remain available.
+    if(!samples[id].results) samples[id].results = {};
+    colInfo.forEach(c=>{
+      if(!samples[id].results[c.label]) samples[id].results[c.label] = {};
+      if(!samples[id].results[c.label][category]) samples[id].results[c.label][category] = [];
+      const bucket = samples[id].results[c.label][category];
+      const rec = {
+        name:name,
+        raw:String(valRaw),
+        val:isNaN(val) ? null : val,
+        nd:isND,
+        std:(!isNaN(c.applied) ? c.applied : null)
+      };
+      if(!bucket.some(x=>x.name===rec.name && x.raw===rec.raw && x.std===rec.std)) bucket.push(rec);
+    });
+
     if(isNaN(val) || isND) return;
     colInfo.forEach(c=>{
       if(!isNaN(c.applied) && val > c.applied){
@@ -4507,6 +4588,126 @@ function resolveBhAlias(key, depth){
   return resolveBhAlias(nextKey, depth + 1);
 }
 
+
+function historyParamKey(name){
+  return String(name||'').trim().replace(/\s+/g,' ').toLowerCase();
+}
+function historyParamDisplay(name){
+  return String(name||'').trim().replace(/\s+/g,' ');
+}
+function collectHistoryParameters(samples, wantedMatrix){
+  const map = new Map();
+  Object.values(samples||{}).forEach(sm=>{
+    const mx = sm._matrix || 'SOIL';
+    if(wantedMatrix && wantedMatrix!=='ALL' && mx!==wantedMatrix) return;
+    Object.values(sm.results||{}).forEach(byCat=>{
+      Object.values(byCat||{}).forEach(arr=>{
+        (arr||[]).forEach(r=>{
+          const key=historyParamKey(r.name);
+          if(key && !map.has(key)) map.set(key, historyParamDisplay(r.name));
+        });
+      });
+    });
+  });
+  return [...map.entries()].sort((a,b)=>a[1].localeCompare(b[1]));
+}
+function renderHistoryParamSelector(samples,wantedMatrix){
+  window._historyMerged = samples;
+  window._historyMatrix = wantedMatrix || 'ALL';
+  const wrap=document.getElementById('historyParamWrap');
+  const list=document.getElementById('historyParamList');
+  if(!wrap||!list) return;
+  const params=collectHistoryParameters(samples,wantedMatrix);
+  if(!params.length){wrap.style.display='none';list.innerHTML='';return;}
+  wrap.style.display='block';
+  const q=((document.getElementById('historyParamSearch')||{}).value||'').trim().toLowerCase();
+  list.innerHTML=params.filter(([k,n])=>!q||n.toLowerCase().includes(q)).map(([k,n])=>{
+    const on=state.selectedHistoryParams[k]===true;
+    return '<label class="history-param-item'+(on?' checked':'')+'"><input type="checkbox" data-history-param="'+esc(k)+'" '+(on?'checked':'')+'> '+esc(n)+'</label>';
+  }).join('');
+}
+function getSampleHistoryResult(sm,paramKey,visibleLabels){
+  let best=null;
+  (visibleLabels||Object.keys(sm.results||{})).forEach(lbl=>{
+    const byCat=(sm.results||{})[lbl]||{};
+    Object.keys(byCat).forEach(cat=>{
+      (byCat[cat]||[]).forEach(r=>{
+        if(historyParamKey(r.name)!==paramKey) return;
+        const candidate={raw:r.raw,std:r.std,label:lbl,cat:cat,val:r.val,nd:r.nd};
+        if(!best) best=candidate;
+        else if(best.nd && !candidate.nd) best=candidate;
+      });
+    });
+  });
+  return best;
+}
+function renderSelectedParameterHistory(samples,ctx,wrap,wantedMatrix){
+  const selected=Object.keys(state.selectedHistoryParams||{}).filter(k=>state.selectedHistoryParams[k]);
+  if(!selected.length) return 0;
+  const labels=ctx.visibleTables ? ctx.tableLabels.filter(l=>ctx.visibleTables.has(l)) : ctx.tableLabels.slice();
+  const boreholes=buildBoreholeHierarchy(samples);
+  let count=0;
+
+  boreholes.forEach(bh=>{
+    const rounds=bh.roundOrder.map(k=>bh.rounds[k]).filter(r=>r.date);
+    if(!rounds.length) return;
+
+    const cols=[];
+    rounds.forEach(r=>{
+      const ids=r.sampleIds.filter(id=>{
+        const sm=samples[id], mx=sm._matrix||'SOIL';
+        return (!wantedMatrix||wantedMatrix==='ALL'||mx===wantedMatrix) && sm.results && Object.keys(sm.results).length;
+      });
+      if(ids.length) cols.push({round:r,ids});
+    });
+    if(!cols.length) return;
+
+    const rows=selected.map(pk=>{
+      const perCol=cols.map(col=>{
+        let found=null;
+        for(const id of col.ids){
+          const r=getSampleHistoryResult(samples[id],pk,labels);
+          if(r){found=r;break;}
+        }
+        return found;
+      });
+      if(!perCol.some(Boolean)) return null;
+      const display=collectHistoryParameters(samples,wantedMatrix).find(x=>x[0]===pk);
+      const stdRec=perCol.slice().reverse().find(Boolean);
+      return {key:pk,name:display?display[1]:pk,vals:perCol,std:stdRec?stdRec.std:null};
+    }).filter(Boolean);
+    if(!rows.length) return;
+
+    // Use groundwater screen interval in title when available.
+    const saved=state.gwWellSettings[bh.name]||{};
+    const interval=gwScreenInterval(saved.bottom,saved.screens||2);
+    const title=bh.displayName + (interval ? ' Screen Interval: '+interval : '');
+
+    const el=document.createElement('div');
+    el.className='report history-report';
+    let html='<div class="report-head"><div><h2>'+esc(title)+'</h2><p class="meta">Selected Parameter History</p></div></div>';
+    html+='<table class="history-table"><thead><tr><th>Tested Parameter</th>';
+    cols.forEach(c=>{
+      const job=c.round.labJob||'';
+      html+='<th>'+esc(formatLongDate(c.round.date))+(job?'<br><span style="font-weight:400">'+esc(job)+'</span>':'')+'</th>';
+    });
+    html+='<th>Standard</th></tr></thead><tbody>';
+    rows.forEach(row=>{
+      html+='<tr><td class="history-param">'+esc(row.name)+'</td>';
+      row.vals.forEach(v=>{
+        if(!v){html+='<td>—</td>';return;}
+        const exceed=v.val!=null && v.std!=null && !v.nd && v.val>v.std;
+        html+='<td class="'+(exceed?'history-exceed':(v.nd?'history-nd':''))+'">'+esc(v.raw)+'</td>';
+      });
+      html+='<td class="history-standard">'+(row.std==null?'—':esc(String(row.std)))+'</td></tr>';
+    });
+    html+='</tbody></table>';
+    el.innerHTML=html;
+    wrap.insertBefore(el,wrap.firstChild);
+    count++;
+  });
+  return count;
+}
 function buildBoreholeHierarchy(samples){
   const boreholes = {};
   const order = [];
