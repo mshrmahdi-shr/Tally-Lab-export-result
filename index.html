@@ -748,6 +748,14 @@ Apr 23, 2007	Apr 23, 2007" style="width:100%; margin-top:8px; background:#1a1b1e
           <option value="bracket">Medium / fine-textured soil (bracket value)</option>
         </select>
       </div>
+      <div class="field">
+        <label>Output style</label>
+        <label style="display:flex;align-items:center;gap:8px;padding-top:9px;font-size:12px;">
+          <input id="historyViewToggle" type="checkbox">
+          History View
+        </label>
+        <div class="hint-note">Off = normal tally tables · On = selected-parameter history</div>
+      </div>
     </div>
     <div class="actions">
       <button id="runBtn" disabled="">Process certificate(s)</button>
@@ -844,7 +852,7 @@ Apr 23, 2007	Apr 23, 2007" style="width:100%; margin-top:8px; background:#1a1b1e
 
 <footer>
   <span>Written by M.Sharif</span>
-  <span class="ver">v29.0 · Selectable parameter history</span>
+  <span class="ver">v29.1 · Optional History View + History DXF</span>
   <button type="button" id="clearProjectBtn" class="ghost" style="padding:4px 12px; font-size:11px;" title="Delete the CURRENT project from this browser (other saved projects are unaffected)">🗑️ Delete current project</button>
 </footer>
 
@@ -1318,6 +1326,7 @@ state.selectedCats = {}; // pill -> boolean
 state.selectedHistoryParams = state.selectedHistoryParams || {}; // normalized parameter name -> boolean
 window._historyMerged = null;
 window._historyMatrix = 'ALL';
+window._historyDxfExports = {};
 
 function detectCatsInRows(rowsFlat){
   const found = new Set();
@@ -1382,6 +1391,15 @@ document.getElementById('catSelectWrap').addEventListener('click', (e)=>{
 // Always a real Set — an empty one (via "Deselect all") correctly shows nothing; the
 // default state has every detected category pre-checked, so out of the box this is
 // equivalent to "show everything".
+
+const historyViewToggle=document.getElementById('historyViewToggle');
+if(historyViewToggle){
+  historyViewToggle.addEventListener('change',()=>{
+    const wrap=document.getElementById('historyParamWrap');
+    if(wrap && !historyViewToggle.checked) wrap.style.display='none';
+    if(state.rerender) state.rerender();
+  });
+}
 
 document.getElementById('historyParamSearch').addEventListener('input',()=>{
   if(window._historyMerged) renderHistoryParamSelector(window._historyMerged,window._historyMatrix);
@@ -1872,6 +1890,7 @@ function processNow(){
     if(gwPanel) gwPanel.classList.remove('on');
     window._copyBlocks = {};
     window._csvExports = {};
+    window._historyDxfExports = {};
     document.getElementById('nativeDxfStatus').textContent = '';
     let debugCombined = '';
 
@@ -1894,9 +1913,19 @@ function processNow(){
       // A mixed certificate is rendered as two independent tally datasets.  The user can
       // switch between Soil, Groundwater, or both without re-uploading the certificate.
       const wantedMatrix = (document.getElementById('resultMatrixSelect')||{}).value || 'ALL';
+      const historyOn=!!(document.getElementById('historyViewToggle')||{}).checked;
       renderHistoryParamSelector(merged.samples, wantedMatrix);
       let renderedMatrices = 0;
-      if(wantedMatrix === 'ALL'){
+
+      if(historyOn){
+        // History is a special optional output mode: do not mix it with the normal tally tables.
+        const gwSubset = {};
+        Object.keys(merged.samples).forEach(id=>{
+          if((merged.samples[id]._matrix || 'SOIL') === 'GW') gwSubset[id] = merged.samples[id];
+        });
+        if((wantedMatrix==='GW'||wantedMatrix==='ALL') && Object.keys(gwSubset).length) buildGwDepthPanel(gwSubset);
+        renderedMatrices = renderSelectedParameterHistory(merged.samples, merged.ctx, wrap, wantedMatrix);
+      }else if(wantedMatrix === 'ALL'){
         const gwSubset = {};
         Object.keys(merged.samples).forEach(id=>{
           if((merged.samples[id]._matrix || 'SOIL') === 'GW') gwSubset[id] = merged.samples[id];
@@ -1918,7 +1947,6 @@ function processNow(){
           renderedMatrices = renderReports({samples:subset, ctx:matrixCtx}, wrap);
         }
       }
-      renderSelectedParameterHistory(merged.samples, merged.ctx, wrap, wantedMatrix);
     }
 
     if(sitePlanFiles.length){
@@ -4189,6 +4217,14 @@ function ensureCopyHandler(){
       }
       return;
     }
+    if(btn && btn.dataset.historyDxf){
+      e.stopPropagation();
+      const pass = btn.previousElementSibling && btn.previousElementSibling.classList.contains('dxf-pass')
+        ? btn.previousElementSibling : null;
+      if(!(await dxfPasswordOK(pass))) return;
+      downloadHistoryDxf(btn);
+      return;
+    }
     if(btn && btn.dataset.dxfExport){
       e.stopPropagation();
       const pass = btn.previousElementSibling && btn.previousElementSibling.classList.contains('dxf-pass')
@@ -4617,6 +4653,8 @@ function renderHistoryParamSelector(samples,wantedMatrix){
   const wrap=document.getElementById('historyParamWrap');
   const list=document.getElementById('historyParamList');
   if(!wrap||!list) return;
+  const historyOn=!!(document.getElementById('historyViewToggle')||{}).checked;
+  if(!historyOn){ wrap.style.display='none'; list.innerHTML=''; return; }
   const params=collectHistoryParameters(samples,wantedMatrix);
   if(!params.length){wrap.style.display='none';list.innerHTML='';return;}
   wrap.style.display='block';
@@ -4642,8 +4680,16 @@ function getSampleHistoryResult(sm,paramKey,visibleLabels){
   return best;
 }
 function renderSelectedParameterHistory(samples,ctx,wrap,wantedMatrix){
+  const historyOn=!!(document.getElementById('historyViewToggle')||{}).checked;
+  if(!historyOn) return 0;
   const selected=Object.keys(state.selectedHistoryParams||{}).filter(k=>state.selectedHistoryParams[k]);
-  if(!selected.length) return 0;
+  if(!selected.length){
+    const note=document.createElement('p');
+    note.className='empty-note';
+    note.textContent='History View is on — select one or more History parameters above.';
+    wrap.appendChild(note);
+    return 0;
+  }
   const labels=ctx.visibleTables ? ctx.tableLabels.filter(l=>ctx.visibleTables.has(l)) : ctx.tableLabels.slice();
   const boreholes=buildBoreholeHierarchy(samples);
   let count=0;
@@ -4683,9 +4729,35 @@ function renderSelectedParameterHistory(samples,ctx,wrap,wantedMatrix){
     const interval=gwScreenInterval(saved.bottom,saved.screens||2);
     const title=bh.displayName + (interval ? ' Screen Interval: '+interval : '');
 
+    const historyKey='history_'+count+'_'+safeFileName(bh.displayName);
+    const historyModel={
+      bh:bh.displayName,
+      interval:interval||'',
+      dates:cols.map(c=>({
+        date:c.round.date||'',
+        label:formatLongDate(c.round.date||''),
+        job:c.round.labJob||''
+      })),
+      standardHeader:(labels.length===1 ? labels[0]+' SCS' : 'Standard'),
+      rows:rows.map(row=>({
+        name:row.name,
+        values:row.vals.map(v=>v?{
+          raw:v.raw,
+          exceed:v.val!=null && v.std!=null && !v.nd && v.val>v.std
+        }:{raw:'',exceed:false}),
+        standard:row.std,
+        anyExceed:row.vals.some(v=>v && v.val!=null && v.std!=null && !v.nd && v.val>v.std)
+      }))
+    };
+    window._historyDxfExports[historyKey]={
+      models:[historyModel],
+      name:safeFileName(bh.displayName+'_Parameter_History')+'.dxf'
+    };
+
     const el=document.createElement('div');
     el.className='report history-report';
-    let html='<div class="report-head"><div><h2>'+esc(title)+'</h2><p class="meta">Selected Parameter History</p></div></div>';
+    let html='<div class="report-head"><div><h2>'+esc(title)+'</h2><p class="meta">Selected Parameter History</p></div>'
+      +'<div class="report-actions"><button class="copy-btn dxf-btn" data-history-dxf="'+esc(historyKey)+'" data-dxf-fill="'+(wantedMatrix==='GW'?'groundwater':'soil')+'">⬇ Download AutoCAD DXF</button></div></div>';
     html+='<table class="history-table"><thead><tr><th>Tested Parameter</th>';
     cols.forEach(c=>{
       const job=c.round.labJob||'';
@@ -5748,6 +5820,22 @@ function downloadNativeDxf(models, name, options={}){
   document.body.appendChild(a); a.click();
   setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000);
 }
+function downloadHistoryDxf(button){
+  const status=document.getElementById('nativeDxfStatus');
+  button.disabled=true;
+  try{
+    const data=(window._historyDxfExports||{})[button.dataset.historyDxf];
+    if(!data||!data.models||!data.models.length) throw Error('History table is unavailable. Process the report again.');
+    downloadNativeDxf(data.models,data.name,{
+      history:true,
+      titleFill:button.dataset.dxfFill||'groundwater'
+    });
+    status.textContent=data.models.length+' editable AutoCAD history table downloaded.';
+  }catch(error){
+    status.textContent='History DXF could not be exported: '+error.message;
+  }finally{button.disabled=false;}
+}
+
 function downloadReportDxf(button){
   const status=document.getElementById('nativeDxfStatus');
   button.disabled=true;
