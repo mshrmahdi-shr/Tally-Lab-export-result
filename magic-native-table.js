@@ -54,8 +54,59 @@ function layout(models,options={}){
     return {grid,heights,widths,insert,bh:m.bh,date};
   });
 }
+
+function layoutHistory(models,options={}){
+  if(!Array.isArray(models)||!models.length)throw Error('No history tables to export.');
+  const columnY=[0,0,0,0];
+  return models.map((m,i)=>{
+    const dates=Array.isArray(m.dates)?m.dates:[];
+    const rows=Array.isArray(m.rows)?m.rows:[];
+    const colCount=dates.length+2;
+    if(colCount<3)throw Error('History table needs at least one dated result column.');
+
+    const paramN=Math.max(16,...rows.map(r=>String(r.name||'').length));
+    const dateN=Math.max(10,...dates.map(d=>String(d.label||d.date||'').length));
+    const stdN=Math.max(8,...rows.map(r=>String(r.standard??'').length));
+    const widths=[clamp(34+.25*paramN,42,58)]
+      .concat(dates.map(()=>clamp(14+.18*dateN,16,22)))
+      .concat([clamp(14+.28*stdN,16,22)]);
+    const totalWidth=widths.reduce((a,b)=>a+b,0);
+    const pf=2.45, vf=2.4, hf=2.35, tf=2.75;
+    const cell=(text='',size=pf,rs=1,cs=1,hidden=false)=>({text,size,rs,cs,hidden});
+    const hidden=()=>cell('',pf,1,1,true);
+
+    const interval=m.interval?(' Screen Interval: '+m.interval):'';
+    const title=String(m.bh||'Borehole')+interval;
+    const grid=[[cell(rich(title,0,true),tf,1,colCount),...Array.from({length:colCount-1},hidden)]];
+    const heights=[7.2];
+
+    const header=[cell(rich('Tested Parameter',0,true),hf)];
+    dates.forEach(d=>{
+      let label=String(d.label||d.date||'');
+      if(d.job) label += '\\P'+String(d.job);
+      header.push(cell(rich(label,0,true),hf));
+    });
+    header.push(cell(rich(String(m.standardHeader||'Standard'),0,true),hf));
+    grid.push(header);
+    heights.push(10.5);
+
+    rows.forEach(r=>{
+      const rr=[cell(rich(r.name||'',r.anyExceed?1:0,r.anyExceed),pf)];
+      (r.values||[]).forEach(v=>{
+        rr.push(cell(rich(v&&v.raw!=null?v.raw:'',v&&v.exceed?1:0,!!(v&&v.exceed)),vf));
+      });
+      rr.push(cell(rich(r.standard==null?'':String(r.standard),0,false),vf));
+      grid.push(rr);
+      heights.push(10.5);
+    });
+
+    const column=i%4, insert=[column*(totalWidth+10),columnY[column],0];
+    columnY[column]-=heights.reduce((a,b)=>a+b,0)+10;
+    return {grid,heights,widths,insert,bh:m.bh,date:'',history:true};
+  });
+}
 function build(models,options={}){
-  const tables=layout(models,options);
+  const tables=options.history ? layoutHistory(models,options) : layout(models,options);
   let next=0x1000;
   const handle=()=> (next++).toString(16).toUpperCase();
   const blockRecords=[],blocks=[],entities=[];
@@ -80,9 +131,10 @@ function build(models,options={}){
     const segments=new Map();
     t.grid.forEach((row,r)=>row.forEach((c,col)=>{
       if(c.hidden)return;
-      if(col+c.cs>4 || r+c.rs>t.grid.length)throw Error('Invalid table cell span.');
+      if(col+c.cs>t.widths.length || r+c.rs>t.grid.length)throw Error('Invalid table cell span.');
       const l=xe[col],rr=xe[col+c.cs],top=ye[r],bottom=ye[r+c.rs];
-      start('SOLID','AcDbTrace',r===0?rgb:0xffffff);
+      const rowRgb = t.history ? (r===0?0xbfeef4:(r===1?0xdff7fa:0xffffff)) : (r===0?rgb:0xffffff);
+      start('SOLID','AcDbTrace',rowRgb);
       [[l,bottom],[rr,bottom],[l,top],[rr,top]].forEach(([x,y],k)=>add(blocks,[10+k,x],[20+k,y],[30+k,0]));
       const corners=[[l,bottom],[rr,bottom],[rr,top],[l,top]];
       corners.forEach((a,k)=>{const b=corners[(k+1)%4];const points=[a,b].sort((a,b)=>a[0]-b[0]||a[1]-b[1]);segments.set(JSON.stringify(points),points);});
@@ -96,15 +148,15 @@ function build(models,options={}){
       start('LINE','AcDbLine',0);add(blocks,[10,a[0]],[20,a[1]],[30,0],[11,b[0]],[21,b[1]],[31,0]);
     }
     add(blocks,[0,'ENDBLK'],[5,handle()],[330,br],[100,'AcDbEntity'],[8,'0'],[100,'AcDbBlockEnd']);
-    add(entities,[0,'ACAD_TABLE'],[5,handle()],[330,base.modelHandle],[100,'AcDbEntity'],[8,'MAGIC_TABLES'],[100,'AcDbBlockReference'],[2,name],[10,t.insert[0]],[20,t.insert[1]],[30,0],[100,'AcDbTable'],[342,base.styleHandle],[343,br],[11,1],[21,0],[31,0],[90,22],[91,t.grid.length],[92,4],[93,0],[94,0],[95,0],[96,0]);
+    add(entities,[0,'ACAD_TABLE'],[5,handle()],[330,base.modelHandle],[100,'AcDbEntity'],[8,'MAGIC_TABLES'],[100,'AcDbBlockReference'],[2,name],[10,t.insert[0]],[20,t.insert[1]],[30,0],[100,'AcDbTable'],[342,base.styleHandle],[343,br],[11,1],[21,0],[31,0],[90,22],[91,t.grid.length],[92,t.widths.length],[93,0],[94,0],[95,0],[96,0]);
     t.heights.forEach(h=>add(entities,[141,h]));t.widths.forEach(w=>add(entities,[142,w]));
     t.grid.forEach((row,r)=>row.forEach(c=>{
       add(entities,[171,1],[172,0],[173,Number(c.hidden)],[174,0],[175,c.cs],[176,c.rs],[177,63],[178,0],[145,0]);
       textTags(entities,c.text,2);
-      add(entities,[7,'MAGIC_Arial'],[140,c.size],[170,5],[64,250],[63,r===0?fill:255],[283,1]);
+      add(entities,[7,'MAGIC_Arial'],[140,c.size],[170,5],[64,250],[63,t.history?(r===0?151:(r===1?151:255)):(r===0?fill:255)],[283,1]);
     }));
   }
-  const width=tables[0].widths.reduce((a,b)=>a+b,0), maxX=Math.min(4,tables.length)*(width+10)-10;
+  const maxX=Math.max(...tables.map(t=>t.insert[0]+t.widths.reduce((a,b)=>a+b,0)));
   const minY=Math.min(...tables.map(t=>t.insert[1]-t.heights.reduce((a,b)=>a+b,0)));
   const output=[];
   let section='',symbolTable='',header='',inViewport=false;
@@ -134,6 +186,6 @@ function build(models,options={}){
   }
   return output.map(([c,v])=>c+'\n'+v+'\n').join('');
 }
-const api={build,layout,escapeText};
+const api={build,layout,layoutHistory,escapeText};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.TallyNativeDxf=api;
 })(globalThis);
