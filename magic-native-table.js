@@ -84,6 +84,7 @@ function layoutHistory(models,options={}){
     dates.forEach(d=>{
       let label=String(d.label||d.date||'');
       if(d.job) label += '\\P'+String(d.job);
+      if(d.sample) label += '\\P'+String(d.sample);
       header.push(cell(rich(label,0,true),hf));
     });
     header.push(cell(rich(String(m.standardHeader||'Standard'),0,true),hf));
