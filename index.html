@@ -852,7 +852,7 @@ Apr 23, 2007	Apr 23, 2007" style="width:100%; margin-top:8px; background:#1a1b1e
 
 <footer>
   <span>Written by M.Sharif</span>
-  <span class="ver">v29.1.1 · Optional History View + History DXF</span>
+  <span class="ver">v29.2 · History View + legacy CSV exports</span>
   <button type="button" id="clearProjectBtn" class="ghost" style="padding:4px 12px; font-size:11px;" title="Delete the CURRENT project from this browser (other saved projects are unaffected)">🗑️ Delete current project</button>
 </footer>
 
@@ -1918,7 +1918,16 @@ function processNow(){
       let renderedMatrices = 0;
 
       if(historyOn){
-        // History is a special optional output mode: do not mix it with the normal tally tables.
+        // History changes only the visible table/DXF. Keep the OLD CSV engine intact.
+        // Render the normal unified history into a detached node so its SUMMARY/DETAILED
+        // CSV payloads are generated exactly as before, without showing the normal tables.
+        const csvScratch = document.createElement('div');
+        renderUnifiedBoreholeHistory(
+          merged.samples,
+          Object.assign({}, merged.ctx, {matrix:'ALL'}),
+          csvScratch
+        );
+
         const gwSubset = {};
         Object.keys(merged.samples).forEach(id=>{
           if((merged.samples[id]._matrix || 'SOIL') === 'GW') gwSubset[id] = merged.samples[id];
@@ -4679,6 +4688,13 @@ function getSampleHistoryResult(sm,paramKey,visibleLabels){
   });
   return best;
 }
+function findLegacyBhCsvKey(bhDisplayName, kind){
+  const suffix = kind==='summary' ? '_Complete_History_Summary.csv' : '_Complete_History_Detailed.csv';
+  const wanted = safeFileName(bhDisplayName) + suffix;
+  const exports = window._csvExports || {};
+  return Object.keys(exports).find(k=>exports[k] && exports[k].name===wanted) || '';
+}
+
 function renderSelectedParameterHistory(samples,ctx,wrap,wantedMatrix){
   const historyOn=!!(document.getElementById('historyViewToggle')||{}).checked;
   if(!historyOn) return 0;
@@ -4754,10 +4770,17 @@ function renderSelectedParameterHistory(samples,ctx,wrap,wantedMatrix){
       name:safeFileName(bh.displayName+'_Parameter_History')+'.dxf'
     };
 
+    const summaryCsvKey=findLegacyBhCsvKey(bh.displayName,'summary');
+    const detailedCsvKey=findLegacyBhCsvKey(bh.displayName,'detailed');
+
     const el=document.createElement('div');
     el.className='report history-report';
     let html='<div class="report-head"><div><h2>'+esc(title)+'</h2><p class="meta">Selected Parameter History</p></div>'
-      +'<div class="report-actions"><button class="copy-btn dxf-btn" data-history-dxf="'+esc(historyKey)+'" data-dxf-fill="'+(wantedMatrix==='GW'?'groundwater':'soil')+'">⬇ Download AutoCAD DXF</button></div></div>';
+      +'<div class="report-actions">'
+      +(summaryCsvKey?'<button class="copy-btn" data-csv-export="'+esc(summaryCsvKey)+'">⬇ SUMMARY CSV</button>':'')
+      +'<button class="copy-btn dxf-btn" data-history-dxf="'+esc(historyKey)+'" data-dxf-fill="'+(wantedMatrix==='GW'?'groundwater':'soil')+'">⬇ Download AutoCAD DXF</button>'
+      +(detailedCsvKey?'<button class="copy-btn" data-csv-export="'+esc(detailedCsvKey)+'">⬇ DETAILED CSV</button>':'')
+      +'</div></div>';
     html+='<table class="history-table"><thead><tr><th>Tested Parameter</th>';
     cols.forEach(c=>{
       const job=c.round.labJob||'';
@@ -4778,6 +4801,23 @@ function renderSelectedParameterHistory(samples,ctx,wrap,wantedMatrix){
     wrap.insertBefore(el,wrap.firstChild);
     count++;
   });
+  if(count){
+    const allSummaryKey='unified_all_summary';
+    const allDetailedKey='unified_all_detailed';
+    const hasSummary=(window._csvExports||{})[allSummaryKey];
+    const hasDetailed=(window._csvExports||{})[allDetailedKey];
+    if(hasSummary || hasDetailed){
+      const bar=document.createElement('div');
+      bar.className='report';
+      bar.innerHTML='<div class="report-head"><div><h2>All Boreholes — CSV Exports</h2>'
+        +'<p class="meta">Same Summary / Detailed CSV format as the normal tally view.</p></div>'
+        +'<div class="report-actions">'
+        +(hasSummary?'<button class="copy-btn" data-csv-export="'+allSummaryKey+'">⬇ ALL SUMMARY CSV</button>':'')
+        +(hasDetailed?'<button class="copy-btn" data-csv-export="'+allDetailedKey+'">⬇ ALL DETAILED CSV</button>':'')
+        +'</div></div>';
+      wrap.insertBefore(bar,wrap.firstChild);
+    }
+  }
   return count;
 }
 function buildBoreholeHierarchy(samples){
