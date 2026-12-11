@@ -794,7 +794,7 @@ Apr 23, 2007	Apr 23, 2007" style="width:100%; margin-top:8px; background:#1a1b1e
     <div class="field">
       <label for="magicCsvDxfMode">Output mode</label>
       <select id="magicCsvDxfMode">
-        <option value="auto">Auto Detect</option>
+        <option value="auto" selected>Auto Detect (recommended)</option>
         <option value="summary">Summary</option>
         <option value="detailed">Detailed</option>
       </select>
@@ -852,7 +852,7 @@ Apr 23, 2007	Apr 23, 2007" style="width:100%; margin-top:8px; background:#1a1b1e
 
 <footer>
   <span>Written by M.Sharif</span>
-  <span class="ver">v29.2 · History View + legacy CSV exports</span>
+  <span class="ver">v29.3 · Clean AutoCAD exceedance labels</span>
   <button type="button" id="clearProjectBtn" class="ghost" style="padding:4px 12px; font-size:11px;" title="Delete the CURRENT project from this browser (other saved projects are unaffected)">🗑️ Delete current project</button>
 </footer>
 
@@ -4079,9 +4079,12 @@ function renderUnifiedBoreholeHistory(samples, ctx, wrap){
         const depth = depthKey === '(no depth)' ? '' : depthKey;
         const idText = sampleIds.join(' / ') + (depth ? ' ('+depth+')' : '');
         const analyses = categoryGroups(allCats).map(g=>g.label).join(', ');
-        const resultText = exceededTags.length ? exceededTags.join(' | ') : '';
+        // Web/summary output should never expose internal matrix/table debug labels.
+        // Keep only the human-readable exceeded analysis groups (e.g. "VOCs", "Metals").
+        const simpleExceededGroups = [...new Set(detailItems.map(item=>DISPLAY_NAME[item.cat]||item.cat))];
+        const resultText = simpleExceededGroups.length ? simpleExceededGroups.join(', ') : '';
         const standardText = standardTags.concat(
-          exceededTags.map(t=>t.split(':')[0])
+          detailItems.length ? [] : []
         ).filter((v,i,a)=>a.indexOf(v)===i).join(' | ');
 
         html += `<tr>
@@ -4110,7 +4113,7 @@ function renderUnifiedBoreholeHistory(samples, ctx, wrap){
         const compliance = detailItems.length ? '' : standardText;
         summaryLines.push(csvRow([
           bh.displayName,csvDate,sampleIds.join(' / '),depth,
-          combinedAnalyses,exceededTags.join(' | '),compliance
+          combinedAnalyses,simpleExceededGroups.join(', '),compliance
         ]));
 
         if(detailItems.length){
@@ -4118,7 +4121,7 @@ function renderUnifiedBoreholeHistory(samples, ctx, wrap){
             detailedLines.push(csvRow([
               bh.displayName,csvDate,sampleIds.join(' / '),depth,combinedAnalyses,
               CSV_GROUP_NAME[item.cat]||item.cat,item.name,item.val,item.std,
-              item.matrix + ' • ' + item.label
+              ''
             ]));
           });
         }else{
@@ -5740,8 +5743,10 @@ function magicCsvDxfSplitSample(sample){
   return m ? {base:m[1].trim(),note:m[2]} : {base:String(sample||"").trim(),note:""};
 }
 function magicCsvDxfResolveTables(parsed,mode="auto"){
-  const actual=mode==="auto"?parsed.schema:mode;
-  if(actual==="detailed" && parsed.schema!=="detailed") throw new Error("Detailed mode requires the Detailed CSV schema.");
+  let actual=mode==="auto"?parsed.schema:mode;
+  // A Summary CSV simply does not contain Parameter/ResultValue/StandardValue.
+  // Never invent detail; if Detailed was selected by mistake, safely render Summary.
+  if(actual==="detailed" && parsed.schema!=="detailed") actual="summary";
   const groups=new Map();
   for(const r of parsed.rows){
     const k=JSON.stringify([r.BH||"",r.Date||""]);
